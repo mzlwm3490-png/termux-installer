@@ -1,3 +1,8 @@
+# Generated startup hook: run after the Kivy App.on_start event.
+try:
+    import abomzlom_runtime_bootstrap
+except Exception as _bootstrap_error:
+    print('[APKBuilder] startup hook import failed:', _bootstrap_error)
 from kivy.app import App
 from kivy.uix.label import Label
 from kivy.uix.button import Button

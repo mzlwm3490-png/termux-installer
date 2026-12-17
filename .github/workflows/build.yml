@@ -1,3 +1,4 @@
+# Managed by APK Builder
 name: Build Python APK
 
 on:
@@ -43,6 +44,31 @@ jobs:
         run: |
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install buildozer==1.5.0 cython==0.29.34
+
+      - name: Preflight Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -s requirements.txt ]; then
+            echo "===== CHECKING PYTHON REQUIREMENTS BEFORE ANDROID BUILD ====="
+            if [ -d .wheelhouse ]; then
+              python -m pip install --disable-pip-version-check --dry-run --ignore-installed \
+                --report "$RUNNER_TEMP/dependency-preflight.json" \
+                --find-links "$GITHUB_WORKSPACE/.wheelhouse" -r requirements.txt || {
+                  echo "::error title=Python dependency check failed::A package is missing, its version constraint cannot be satisfied, or its dependency metadata could not be resolved. Review requirements.txt and the log above."
+                  exit 1
+                }
+            else
+              python -m pip install --disable-pip-version-check --dry-run --ignore-installed \
+                --report "$RUNNER_TEMP/dependency-preflight.json" -r requirements.txt || {
+                  echo "::error title=Python dependency check failed::A package is missing, its version constraint cannot be satisfied, or its dependency metadata could not be resolved. Review requirements.txt and the log above."
+                  exit 1
+                }
+            fi
+            echo "✅ Python package names, versions and dependency constraints are resolvable on the build runner."
+          else
+            echo "⚠️ requirements.txt was not found in the project ZIP. The project must not rely on undeclared external Python packages."
+          fi
 
       - name: Setup Android SDK and Buildozer compatibility
         shell: bash
@@ -93,6 +119,31 @@ jobs:
           test -x "$BUILDOZER_SDK/cmdline-tools/latest/bin/sdkmanager"
           echo "Android SDK manager compatibility wrapper is ready."
 
+      - name: Validate custom Android recipes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d p4a-recipes ]; then
+            echo "===== VALIDATING USER-SUPPLIED PYTHON-FOR-ANDROID RECIPES ====="
+            found=0
+            for recipe_dir in p4a-recipes/*; do
+              [ -d "$recipe_dir" ] || continue
+              test -f "$recipe_dir/__init__.py" || {
+                echo "::error title=Invalid Android recipe::$recipe_dir is missing __init__.py"
+                exit 1
+              }
+              python -m py_compile "$recipe_dir/__init__.py"
+              echo "Validated recipe: $(basename "$recipe_dir")"
+              found=1
+            done
+            test "$found" -eq 1 || {
+              echo "::error title=No Android recipes found::The p4a-recipes directory contains no valid recipe folders."
+              exit 1
+            }
+          else
+            echo "No custom recipes supplied; Buildozer will use built-in python-for-android recipes."
+          fi
+
       - name: Build APK
         shell: bash
         run: |
@@ -100,6 +151,13 @@ jobs:
           
           rm -rf bin
           buildozer -v android debug
+          test -n "$(find bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
+
+      - name: Verify APK
+        run: |
+          echo "===== APK FILES ====="
+          find bin -maxdepth 1 -type f -name "*.apk" -print
+          test -n "$(find bin -maxdepth 1 -type f -name '*.apk' -print -quit)"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
